@@ -229,12 +229,21 @@ namespace BlueLobby.Core
                 PathSafety.EnsureNoReparsePoint(root, manifest.ExePath, "ExePath");
             }
 
+            StringComparer pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            var restoreTargets = new HashSet<string>(pathComparer);
+            var backupPaths = new HashSet<string>(pathComparer);
+            var createdFilePaths = new HashSet<string>(pathComparer);
+
             foreach (PatchEntry entry in manifest.Entries)
             {
                 PathSafety.EnsureInside(root, entry.DllPath, "DLL yolu");
                 PathSafety.EnsureNoReparsePoint(root, entry.DllPath, "DLL yolu");
                 PathSafety.EnsureInside(root, entry.BackupPath, "DLL yedek yolu");
                 PathSafety.EnsureNoReparsePoint(root, entry.BackupPath, "DLL yedek yolu");
+                if (!restoreTargets.Add(PathSafety.Canonicalize(entry.DllPath)))
+                    throw new InvalidDataException("Manifest içinde aynı DLL hedefi birden fazla kez kayıtlı.");
+                if (!backupPaths.Add(PathSafety.Canonicalize(entry.BackupPath)))
+                    throw new InvalidDataException("Manifest içinde aynı yedek yolu birden fazla kez kayıtlı.");
             }
 
             foreach (FileBackup backup in manifest.TextBackups)
@@ -243,19 +252,32 @@ namespace BlueLobby.Core
                 PathSafety.EnsureNoReparsePoint(root, backup.OriginalPath, "metin dosyası yolu");
                 PathSafety.EnsureInside(root, backup.BackupPath, "metin yedek yolu");
                 PathSafety.EnsureNoReparsePoint(root, backup.BackupPath, "metin yedek yolu");
-            }
-
-            foreach (string path in manifest.CreatedFiles)
-            {
-                PathSafety.EnsureInside(root, path, "oluşturulan dosya yolu");
-                PathSafety.EnsureNoReparsePoint(root, path, "oluşturulan dosya yolu");
+                if (!restoreTargets.Add(PathSafety.Canonicalize(backup.OriginalPath)))
+                    throw new InvalidDataException("Manifest içinde aynı dosya birden fazla restore hedefine atanmış.");
+                if (!backupPaths.Add(PathSafety.Canonicalize(backup.BackupPath)))
+                    throw new InvalidDataException("Manifest içinde aynı yedek yolu birden fazla kez kayıtlı.");
             }
 
             foreach (ManagedFile file in manifest.CreatedFileRecords)
             {
                 PathSafety.EnsureInside(root, file.Path, "managed created file");
                 PathSafety.EnsureNoReparsePoint(root, file.Path, "managed created file");
+                string canonical = PathSafety.Canonicalize(file.Path);
+                if (!restoreTargets.Add(canonical) || !createdFilePaths.Add(canonical))
+                    throw new InvalidDataException("Manifest içinde oluşturulan dosya başka bir dosya hedefiyle çakışıyor.");
             }
+
+            foreach (string path in manifest.CreatedFiles)
+            {
+                PathSafety.EnsureInside(root, path, "oluşturulan dosya yolu");
+                PathSafety.EnsureNoReparsePoint(root, path, "oluşturulan dosya yolu");
+                string canonical = PathSafety.Canonicalize(path);
+                if (!createdFilePaths.Contains(canonical) && !restoreTargets.Add(canonical))
+                    throw new InvalidDataException("Manifest içinde oluşturulan dosya başka bir dosya hedefiyle çakışıyor.");
+            }
+
+            if (backupPaths.Overlaps(restoreTargets))
+                throw new InvalidDataException("Manifest yedek yolu bir oyun dosyası/restore hedefiyle çakışıyor.");
 
             foreach (string path in manifest.CreatedDirectories)
             {
