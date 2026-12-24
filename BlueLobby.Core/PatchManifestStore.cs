@@ -77,12 +77,13 @@ namespace BlueLobby.Core
                 if (info.Length > MaxManifestBytes)
                     throw new InvalidDataException("Manifest beklenenden büyük; güvenlik nedeniyle okunmadı.");
 
-                PatchManifest? manifest = JsonSerializer.Deserialize<PatchManifest>(File.ReadAllText(path), JsonOptions);
+                string rawManifest = File.ReadAllText(path);
+                PatchManifest? manifest = JsonSerializer.Deserialize<PatchManifest>(rawManifest, JsonOptions);
                 if (manifest == null)
                     throw new InvalidDataException("Manifest boş veya çözümlenemedi.");
 
                 int sourceSchemaVersion = manifest.SchemaVersion;
-                UpgradeLegacyManifest(manifest);
+                UpgradeLegacyManifest(manifest, rawManifest);
                 ValidateManifest(manifest, gameDir);
 
                 // Persist legacy migration so generated transaction IDs remain stable
@@ -170,7 +171,7 @@ namespace BlueLobby.Core
             File.Move(LogPath, rotated, overwrite: true);
         }
 
-        private static void UpgradeLegacyManifest(PatchManifest manifest)
+        private static void UpgradeLegacyManifest(PatchManifest manifest, string rawManifest)
         {
             manifest.Entries ??= new List<PatchEntry>();
             manifest.CreatedFiles ??= new List<string>();
@@ -187,7 +188,13 @@ namespace BlueLobby.Core
             }
 
             manifest.SchemaVersion = 2;
-            if (string.IsNullOrWhiteSpace(manifest.TransactionId)) manifest.TransactionId = Guid.NewGuid().ToString("N");
+            if (string.IsNullOrWhiteSpace(manifest.TransactionId))
+            {
+                // Deterministic for concurrent readers of the same legacy file. A random
+                // ID here could be overwritten by another process during simultaneous migration.
+                byte[] digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(rawManifest));
+                manifest.TransactionId = Convert.ToHexString(digest.AsSpan(0, 16)).ToLowerInvariant();
+            }
             bool legacyRecoverySafe = manifest.Entries.Count > 0 && manifest.Entries.All(e => File.Exists(e.BackupPath)) &&
                 manifest.TextBackups.All(e => File.Exists(e.BackupPath));
             manifest.State = legacyRecoverySafe ? PatchTransactionState.Committed : PatchTransactionState.Preparing;
