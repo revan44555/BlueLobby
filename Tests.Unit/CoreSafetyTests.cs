@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.Json;
 using BlueLobby.Core;
 using Xunit;
 
@@ -26,6 +27,50 @@ public sealed class CoreSafetyTests
         var db=new CompatDatabase(); int count=db.All().Count;
         db.LoadFromJson("not-json");
         Assert.Equal(count,db.All().Count);
+    }
+
+    [Fact]
+    public void ManifestStore_PersistsLegacyMigrationTransactionId()
+    {
+        string baseDir = Path.Combine(Path.GetTempPath(), "BlueLobbyUnit-" + Guid.NewGuid().ToString("N"));
+        string gameDir = Path.Combine(baseDir, "game");
+        Directory.CreateDirectory(gameDir);
+        try
+        {
+            string target = Path.Combine(gameDir, "steam_api64.dll");
+            string backup = target + ".bak";
+            File.WriteAllBytes(target, new byte[] { 4, 5, 6 });
+            File.WriteAllBytes(backup, new byte[] { 1, 2, 3 });
+
+            var store = new PatchManifestStore(
+                Path.Combine(baseDir, "settings", "settings.json"),
+                Path.Combine(baseDir, "manifests"),
+                Path.Combine(baseDir, "app.log"));
+            string legacyManifest = JsonSerializer.Serialize(new
+            {
+                SchemaVersion = 1,
+                GameDir = gameDir,
+                Entries = new[]
+                {
+                    new { DllPath = target, BackupPath = backup, Is64Bit = true }
+                }
+            });
+            File.WriteAllText(store.GetManifestPath(gameDir), legacyManifest);
+
+            ManifestReadResult first = store.ReadManifest(gameDir);
+            ManifestReadResult second = store.ReadManifest(gameDir);
+
+            Assert.True(first.Valid, first.Error);
+            Assert.True(second.Valid, second.Error);
+            Assert.NotNull(first.Manifest);
+            Assert.NotNull(second.Manifest);
+            Assert.Equal(2, first.Manifest!.SchemaVersion);
+            Assert.Equal(first.Manifest.TransactionId, second.Manifest!.TransactionId);
+        }
+        finally
+        {
+            try { Directory.Delete(baseDir, recursive: true); } catch { }
+        }
     }
 
     [Fact]
