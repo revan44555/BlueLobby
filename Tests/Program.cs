@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using BlueLobby.Core;
@@ -72,6 +73,7 @@ namespace BlueLobby.Tests
             try
             {
                 TestPathSafety(temp);
+                TestVpnInterfaceNameClassification();
                 TestBinaryArchitecture(temp);
                 TestGameScanner(temp);
                 TestGameDiscovery(temp);
@@ -107,6 +109,29 @@ namespace BlueLobby.Tests
             Check("PathSafety inside true", PathSafety.IsInside(root, inside));
             Check("PathSafety outside false", !PathSafety.IsInside(root, outside));
             Check("Manifest key canonicalizasyonu", GameScanner.ComputeKey(root) == GameScanner.ComputeKey(Path.Combine(root, ".")));
+        }
+
+        private static void TestVpnInterfaceNameClassification()
+        {
+            static bool Classifies(Type serviceType, string ip, string interfaceName)
+            {
+                MethodInfo? method = serviceType.GetMethod(
+                    "IsSupportedVpnIpv4",
+                    BindingFlags.NonPublic | BindingFlags.Static);
+                return method?.Invoke(null, new object[] { ip, interfaceName }) is bool result && result;
+            }
+
+            Type linux = typeof(BlueLobby.Platform.Linux.LinuxPlatformServices);
+            Type windows = typeof(BlueLobby.Platform.Windows.WindowsPlatformServices);
+
+            Check("Linux ZeroTier zt* interface IPv4 tanınır", Classifies(linux, "10.147.20.5", "ztabc123"));
+            Check("Linux WireGuard wg0 interface IPv4 tanınır", Classifies(linux, "10.8.0.2", "wg0"));
+            Check("Linux NetBird wt0 interface IPv4 tanınır", Classifies(linux, "100.90.1.2", "wt0"));
+            Check("Windows ZeroTier zt* interface IPv4 tanınır", Classifies(windows, "10.147.20.5", "ztabc123"));
+            Check("Windows WireGuard wg0 interface IPv4 tanınır", Classifies(windows, "10.8.0.2", "wg0"));
+            Check("Windows NetBird wt0 interface IPv4 tanınır", Classifies(windows, "100.90.1.2", "wt0"));
+            Check("Normal Ethernet private IPv4 VPN sayılmaz",
+                !Classifies(linux, "192.168.1.10", "eth0"));
         }
 
         private static void TestBinaryArchitecture(string temp)
