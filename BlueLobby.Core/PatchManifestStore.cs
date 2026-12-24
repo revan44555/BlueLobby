@@ -302,10 +302,16 @@ namespace BlueLobby.Core
             if (backupPaths.Overlaps(restoreTargets))
                 throw new InvalidDataException("Manifest yedek yolu bir oyun dosyası/restore hedefiyle çakışıyor.");
 
+            var createdDirectoryPaths = new HashSet<string>(pathComparer);
             foreach (string path in manifest.CreatedDirectories)
             {
                 PathSafety.EnsureInside(root, path, "oluşturulan klasör yolu");
                 PathSafety.EnsureNoReparsePoint(root, path, "oluşturulan klasör yolu");
+                string canonical = PathSafety.Canonicalize(path);
+                if (!createdDirectoryPaths.Add(canonical))
+                    throw new InvalidDataException("Manifest içinde aynı oluşturulan klasör birden fazla kez kayıtlı.");
+                if (restoreTargets.Contains(canonical) || backupPaths.Contains(canonical))
+                    throw new InvalidDataException("Manifest içinde klasör yolu dosya/backup hedefiyle çakışıyor.");
             }
 
             if (!string.IsNullOrWhiteSpace(manifest.FirewallExePath))

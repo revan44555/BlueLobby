@@ -74,6 +74,36 @@ public sealed class CoreSafetyTests
     }
 
     [Fact]
+    public void ManifestStore_RejectsCreatedDirectoryFilePathCollision()
+    {
+        string baseDir = Path.Combine(Path.GetTempPath(), "BlueLobbyUnit-" + Guid.NewGuid().ToString("N"));
+        string gameDir = Path.Combine(baseDir, "game");
+        Directory.CreateDirectory(gameDir);
+        try
+        {
+            var store = new PatchManifestStore(
+                Path.Combine(baseDir, "settings", "settings.json"),
+                Path.Combine(baseDir, "manifests"),
+                Path.Combine(baseDir, "app.log"));
+            string samePath = Path.Combine(gameDir, "steam_settings");
+            var manifest = new PatchManifest
+            {
+                SchemaVersion = 2,
+                TransactionId = Guid.NewGuid().ToString("N"),
+                GameDir = gameDir,
+                CreatedDirectories = { samePath },
+                CreatedFiles = { samePath }
+            };
+
+            Assert.Throws<InvalidDataException>(() => store.SaveManifest(manifest));
+        }
+        finally
+        {
+            try { Directory.Delete(baseDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void ManifestStore_RejectsBackupPathAliasingRestoreTarget()
     {
         string baseDir = Path.Combine(Path.GetTempPath(), "BlueLobbyUnit-" + Guid.NewGuid().ToString("N"));

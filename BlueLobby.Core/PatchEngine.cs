@@ -244,6 +244,8 @@ namespace BlueLobby.Core
             entry.PatchedSha256 = string.Empty;
             _store.SaveManifest(manifest);
 
+            EnsureSafePath(manifest.GameDir, apiPath, "DLL kaynak yolu");
+            EnsureSafePath(manifest.GameDir, backupPath, "DLL yedek yolu");
             if (!File.Exists(backupPath))
                 FileIntegrity.CopyDurably(apiPath, backupPath);
 
@@ -254,6 +256,7 @@ namespace BlueLobby.Core
             entry.BackupSha256 = backupHash;
             _store.SaveManifest(manifest);
 
+            EnsureSafePath(manifest.GameDir, apiPath, "DLL hedefi");
             FileIntegrity.WriteBytesDurably(apiPath, bytes);
             string patchedHash = FileIntegrity.Sha256(apiPath);
             entry.PatchedSha256 = patchedHash;
@@ -288,6 +291,7 @@ namespace BlueLobby.Core
                 {
                     GameScanner.AddUnique(manifest.CreatedDirectories, settingsDir);
                     _store.SaveManifest(manifest);
+                    EnsureSafePath(manifest.GameDir, settingsDir, "steam_settings klasörü");
                     Directory.CreateDirectory(settingsDir);
                 }
 
@@ -331,6 +335,8 @@ namespace BlueLobby.Core
 
                 // Backup yolu ve original hash önce journal'a girer.
                 _store.SaveManifest(manifest);
+                EnsureSafePath(manifest.GameDir, path, "managed kaynak dosyası");
+                EnsureSafePath(manifest.GameDir, backupPath, "managed yedek dosyası");
                 if (!File.Exists(backupPath)) FileIntegrity.CopyDurably(path, backupPath);
                 string backupHash = FileIntegrity.Sha256(backupPath);
                 if (!string.Equals(originalHash, backupHash, StringComparison.OrdinalIgnoreCase))
@@ -347,6 +353,7 @@ namespace BlueLobby.Core
                 _store.SaveManifest(manifest);
             }
 
+            EnsureSafePath(manifest.GameDir, path, "managed hedef dosyası");
             FileIntegrity.WriteTextDurably(path, content);
             if (!FileIntegrity.MatchesSha256(path, newContentHash))
                 throw new IOException($"Yazılan dosyanın bütünlüğü doğrulanamadı: {Path.GetFileName(path)}.");
@@ -423,6 +430,8 @@ namespace BlueLobby.Core
                 else if (!FileIntegrity.MatchesSha256(entry.BackupPath, entry.BackupSha256))
                     throw new InvalidDataException($"Rollback DLL yedeği değişmiş: {Path.GetFileName(entry.BackupPath)}.");
                 reporter?.Report($"Geri alınıyor: {Path.GetFileName(entry.DllPath)}");
+                EnsureSafePath(manifest.GameDir, entry.BackupPath, "rollback DLL yedeği");
+                EnsureSafePath(manifest.GameDir, entry.DllPath, "rollback DLL hedefi");
                 FileIntegrity.CopyDurably(entry.BackupPath, entry.DllPath);
                 if (!FileIntegrity.MatchesSha256(entry.DllPath, entry.OriginalSha256))
                     throw new IOException($"DLL geri alma doğrulanamadı: {Path.GetFileName(entry.DllPath)}.");
@@ -443,6 +452,8 @@ namespace BlueLobby.Core
                 }
                 else if (!FileIntegrity.MatchesSha256(backup.BackupPath, backup.BackupSha256))
                     throw new InvalidDataException($"Rollback metin yedeği değişmiş: {Path.GetFileName(backup.BackupPath)}.");
+                EnsureSafePath(manifest.GameDir, backup.BackupPath, "rollback metin yedeği");
+                EnsureSafePath(manifest.GameDir, backup.OriginalPath, "rollback metin hedefi");
                 FileIntegrity.CopyDurably(backup.BackupPath, backup.OriginalPath);
                 if (!FileIntegrity.MatchesSha256(backup.OriginalPath, backup.OriginalSha256))
                     throw new IOException($"Metin geri alma doğrulanamadı: {Path.GetFileName(backup.OriginalPath)}.");
@@ -451,19 +462,24 @@ namespace BlueLobby.Core
             foreach (ManagedFile file in manifest.CreatedFileRecords)
             {
                 ct.ThrowIfCancellationRequested();
+                EnsureSafePath(manifest.GameDir, file.Path, "rollback oluşturulan dosya");
                 if (File.Exists(file.Path) && FileIntegrity.MatchesSha256(file.Path, file.ManagedSha256)) File.Delete(file.Path);
             }
 
             foreach (string file in manifest.CreatedFiles)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!manifest.CreatedFileRecords.Any(x => string.Equals(x.Path, file, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) && File.Exists(file))
-                    File.Delete(file);
+                if (!manifest.CreatedFileRecords.Any(x => string.Equals(x.Path, file, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+                {
+                    EnsureSafePath(manifest.GameDir, file, "rollback oluşturulan dosya");
+                    if (File.Exists(file)) File.Delete(file);
+                }
             }
 
             foreach (string dir in manifest.CreatedDirectories.OrderByDescending(d => d.Length))
             {
                 ct.ThrowIfCancellationRequested();
+                EnsureSafePath(manifest.GameDir, dir, "rollback oluşturulan klasör");
                 if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir, false);
             }
 
@@ -521,7 +537,7 @@ namespace BlueLobby.Core
                     ct.ThrowIfCancellationRequested();
                     index++;
                     reporter?.Report((10.0 + 45.0 * index / total, $"API geri yükleniyor ({index}/{total})..."));
-                    RestorePatchEntry(entry);
+                    RestorePatchEntry(entry, root);
                     result.RestoredDllBackups++;
                 }
 
@@ -529,13 +545,13 @@ namespace BlueLobby.Core
                 foreach (FileBackup backup in manifest.TextBackups)
                 {
                     ct.ThrowIfCancellationRequested();
-                    RestoreTextBackup(backup);
+                    RestoreTextBackup(backup, root);
                     result.RestoredTextBackups++;
                 }
 
                 reporter?.Report((75, "Araç tarafından oluşturulan dosyalar temizleniyor..."));
-                RemoveManagedFiles(manifest, result);
-                RemoveManagedDirectories(manifest, result);
+                RemoveManagedFiles(manifest, result, root);
+                RemoveManagedDirectories(manifest, result, root);
 
                 if (manifest.FirewallRuleCreatedByUs && !string.IsNullOrWhiteSpace(manifest.FirewallRuleName))
                 {
@@ -621,8 +637,10 @@ namespace BlueLobby.Core
             throw new InvalidDataException($"Kullanıcı değişikliği tespit edildi: {Path.GetFileName(path)}. Dosya üzerine yazılmadan restore durduruldu.");
         }
 
-        private static void RestorePatchEntry(PatchEntry entry)
+        private static void RestorePatchEntry(PatchEntry entry, string root)
         {
+            EnsureSafePath(root, entry.BackupPath, "restore DLL yedeği");
+            EnsureSafePath(root, entry.DllPath, "restore DLL hedefi");
             if (!FileIntegrity.MatchesSha256(entry.BackupPath, entry.BackupSha256))
                 throw new InvalidDataException($"Yedek değişmiş: {Path.GetFileName(entry.BackupPath)}.");
             FileIntegrity.CopyDurably(entry.BackupPath, entry.DllPath);
@@ -630,8 +648,10 @@ namespace BlueLobby.Core
                 throw new IOException($"DLL restore doğrulanamadı: {Path.GetFileName(entry.DllPath)}.");
         }
 
-        private static void RestoreTextBackup(FileBackup backup)
+        private static void RestoreTextBackup(FileBackup backup, string root)
         {
+            EnsureSafePath(root, backup.BackupPath, "restore metin yedeği");
+            EnsureSafePath(root, backup.OriginalPath, "restore metin hedefi");
             if (!FileIntegrity.MatchesSha256(backup.BackupPath, backup.BackupSha256))
                 throw new InvalidDataException($"Metin yedeği değişmiş: {Path.GetFileName(backup.BackupPath)}.");
             FileIntegrity.CopyDurably(backup.BackupPath, backup.OriginalPath);
@@ -639,10 +659,11 @@ namespace BlueLobby.Core
                 throw new IOException($"Metin restore doğrulanamadı: {Path.GetFileName(backup.OriginalPath)}.");
         }
 
-        private static void RemoveManagedFiles(PatchManifest manifest, RestoreResult result)
+        private static void RemoveManagedFiles(PatchManifest manifest, RestoreResult result, string root)
         {
             foreach (ManagedFile file in manifest.CreatedFileRecords)
             {
+                EnsureSafePath(root, file.Path, "restore oluşturulan dosya");
                 if (File.Exists(file.Path) && FileIntegrity.MatchesSha256(file.Path, file.ManagedSha256))
                 {
                     File.Delete(file.Path);
@@ -656,18 +677,23 @@ namespace BlueLobby.Core
 
             foreach (string file in manifest.CreatedFiles)
             {
-                if (!manifest.CreatedFileRecords.Any(x => string.Equals(x.Path, file, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) && File.Exists(file))
+                if (!manifest.CreatedFileRecords.Any(x => string.Equals(x.Path, file, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                 {
-                    File.Delete(file);
-                    result.RemovedCreatedFiles++;
+                    EnsureSafePath(root, file, "restore oluşturulan dosya");
+                    if (File.Exists(file))
+                    {
+                        File.Delete(file);
+                        result.RemovedCreatedFiles++;
+                    }
                 }
             }
         }
 
-        private static void RemoveManagedDirectories(PatchManifest manifest, RestoreResult result)
+        private static void RemoveManagedDirectories(PatchManifest manifest, RestoreResult result, string root)
         {
             foreach (string dir in manifest.CreatedDirectories.OrderByDescending(d => d.Length))
             {
+                EnsureSafePath(root, dir, "restore oluşturulan klasör");
                 if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
                 {
                     Directory.Delete(dir, false);
@@ -694,11 +720,13 @@ namespace BlueLobby.Core
         {
             foreach (PatchEntry entry in manifest.Entries)
             {
+                EnsureSafePath(manifest.GameDir, entry.BackupPath, "backup temizleme DLL yolu");
                 FileIntegrity.TryDelete(entry.BackupPath);
                 if (File.Exists(entry.BackupPath)) throw new IOException($"Backup temizlenemedi: {Path.GetFileName(entry.BackupPath)}.");
             }
             foreach (FileBackup backup in manifest.TextBackups)
             {
+                EnsureSafePath(manifest.GameDir, backup.BackupPath, "backup temizleme metin yolu");
                 FileIntegrity.TryDelete(backup.BackupPath);
                 if (File.Exists(backup.BackupPath)) throw new IOException($"Metin backup temizlenemedi: {Path.GetFileName(backup.BackupPath)}.");
             }
@@ -780,6 +808,12 @@ namespace BlueLobby.Core
             {
                 _gate.Release();
             }
+        }
+
+        private static void EnsureSafePath(string root, string path, string description)
+        {
+            PathSafety.EnsureInside(root, path, description);
+            PathSafety.EnsureNoReparsePoint(root, path, description);
         }
 
         private static void ValidateOptions(PatchOptions options)
