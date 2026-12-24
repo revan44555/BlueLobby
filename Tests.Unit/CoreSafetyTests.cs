@@ -28,6 +28,31 @@ public sealed class CoreSafetyTests
         Assert.Equal(count,db.All().Count);
     }
 
+    [Fact]
+    public void WriteBytesDurably_PreservesExistingLinuxFileMode()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+
+        string dir = Path.Combine(Path.GetTempPath(), "BlueLobbyUnit-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, "managed-file.bin");
+        try
+        {
+            File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+            UnixFileMode expected = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            File.SetUnixFileMode(path, expected);
+
+            FileIntegrity.WriteBytesDurably(path, new byte[] { 4, 5, 6 });
+
+            Assert.Equal(expected, File.GetUnixFileMode(path));
+            Assert.Equal(new byte[] { 4, 5, 6 }, File.ReadAllBytes(path));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
     private static byte[] BuildPe(ushort machine)
     {
         byte[] d=new byte[512]; d[0]=(byte)'M'; d[1]=(byte)'Z';
