@@ -43,7 +43,7 @@ namespace BlueLobby.Core
     public sealed class PatchManifest
     {
         public int SchemaVersion { get; set; } = 1;
-        public string TransactionId { get; set; } = Guid.NewGuid().ToString("N");
+        public string TransactionId { get; set; } = string.Empty;
         public PatchTransactionState State { get; set; } = PatchTransactionState.Preparing;
         public string GameDir { get; set; } = string.Empty;
         public string ExePath { get; set; } = string.Empty;
