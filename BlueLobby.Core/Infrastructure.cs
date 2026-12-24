@@ -65,11 +65,25 @@ namespace BlueLobby.Core
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path) ?? Directory.GetCurrentDirectory());
+
+                // Atomic replacement creates a new inode on Linux. Preserve the existing
+                // file mode so patching a deliberately executable/shared file cannot
+                // silently turn it into a non-executable 0644-style temp file.
+                UnixFileMode? unixMode = null;
+                if (OperatingSystem.IsLinux() && File.Exists(path))
+                {
+                    try { unixMode = File.GetUnixFileMode(path); } catch { }
+                }
+
                 using (FileStream stream = new(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Flush(flushToDisk: true);
                 }
+
+                if (unixMode.HasValue && OperatingSystem.IsLinux())
+                    File.SetUnixFileMode(temp, unixMode.Value);
+
                 File.Move(temp, path, overwrite: true);
             }
             catch
