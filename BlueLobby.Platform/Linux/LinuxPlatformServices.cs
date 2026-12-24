@@ -73,6 +73,7 @@ namespace BlueLobby.Platform.Linux
             string expected = Path.GetFullPath(exePath);
             if (string.IsNullOrWhiteSpace(target)) return Task.FromResult(false);
 
+            bool matchingProcessCouldNotBeInspected = false;
             try
             {
                 foreach (string procDir in Directory.EnumerateDirectories("/proc"))
@@ -80,20 +81,32 @@ namespace BlueLobby.Platform.Linux
                     string pid = Path.GetFileName(procDir);
                     if (!pid.All(char.IsDigit)) continue;
 
+                    string comm;
                     try
                     {
-                        string comm = File.ReadAllText(Path.Combine(procDir, "comm")).Trim();
-                        string expectedName = Path.GetFileNameWithoutExtension(target);
-                        // Linux TASK_COMM_LEN is 16 bytes including the terminator; long executable
-                        // names are truncated in /proc/<pid>/comm. Match that truncated prefix,
-                        // then confirm the resolved executable path below.
-                        int commPrefixLength = Math.Min(15, expectedName.Length);
-                        bool nameMatches = string.Equals(comm, expectedName, StringComparison.OrdinalIgnoreCase) ||
-                                           string.Equals(comm, target, StringComparison.OrdinalIgnoreCase) ||
-                                           (comm.Length == commPrefixLength &&
-                                            expectedName.StartsWith(comm, StringComparison.OrdinalIgnoreCase));
-                        if (!nameMatches) continue;
+                        comm = File.ReadAllText(Path.Combine(procDir, "comm")).Trim();
+                    }
+                    catch
+                    {
+                        // A process may exit while /proc is being enumerated. If it is still
+                        // present, its identity cannot be ruled out, so fail closed.
+                        if (Directory.Exists(procDir)) matchingProcessCouldNotBeInspected = true;
+                        continue;
+                    }
 
+                    string expectedName = Path.GetFileNameWithoutExtension(target);
+                    // Linux TASK_COMM_LEN is 16 bytes including the terminator; long executable
+                    // names are truncated in /proc/<pid>/comm. Match that truncated prefix,
+                    // then confirm the resolved executable path below.
+                    int commPrefixLength = Math.Min(15, expectedName.Length);
+                    bool nameMatches = string.Equals(comm, expectedName, StringComparison.OrdinalIgnoreCase) ||
+                                       string.Equals(comm, target, StringComparison.OrdinalIgnoreCase) ||
+                                       (comm.Length == commPrefixLength &&
+                                        expectedName.StartsWith(comm, StringComparison.OrdinalIgnoreCase));
+                    if (!nameMatches) continue;
+
+                    try
+                    {
                         string exeLink = Path.Combine(procDir, "exe");
                         FileInfo info = new(exeLink);
                         FileSystemInfo? resolved = info.ResolveLinkTarget(true);
@@ -102,16 +115,18 @@ namespace BlueLobby.Platform.Linux
                     }
                     catch
                     {
-                        // Process yok olabilir veya /proc erişimi kısıtlı olabilir.
+                        // A matching process that cannot be inspected must block patching.
+                        if (Directory.Exists(procDir)) matchingProcessCouldNotBeInspected = true;
                     }
                 }
             }
             catch
             {
-                // /proc erişilemezse güvenli varsayılan.
+                // If /proc cannot be enumerated, absence of the game cannot be established safely.
+                matchingProcessCouldNotBeInspected = true;
             }
 
-            return Task.FromResult(false);
+            return Task.FromResult(matchingProcessCouldNotBeInspected);
         }
         public IPlatformPaths Paths => _paths;
 
