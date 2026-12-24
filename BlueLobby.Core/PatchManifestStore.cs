@@ -81,8 +81,15 @@ namespace BlueLobby.Core
                 if (manifest == null)
                     throw new InvalidDataException("Manifest boş veya çözümlenemedi.");
 
+                int sourceSchemaVersion = manifest.SchemaVersion;
                 UpgradeLegacyManifest(manifest);
                 ValidateManifest(manifest, gameDir);
+
+                // Persist legacy migration so generated transaction IDs remain stable
+                // across separate reads (restore compares the in-memory and on-disk IDs).
+                if (sourceSchemaVersion < 2)
+                    SaveManifest(manifest);
+
                 return new ManifestReadResult { Exists = true, Valid = true, Manifest = manifest };
             }
             catch (Exception ex)
@@ -173,7 +180,8 @@ namespace BlueLobby.Core
 
             if (manifest.SchemaVersion >= 2)
             {
-                if (string.IsNullOrWhiteSpace(manifest.TransactionId)) manifest.TransactionId = Guid.NewGuid().ToString("N");
+                if (string.IsNullOrWhiteSpace(manifest.TransactionId))
+                    throw new InvalidDataException("Schema v2 manifest için kalıcı TransactionId eksik.");
                 // Schema v2 state alanı gerçektir; Preparing değerini Committed'a dönüştürme.
                 return;
             }
