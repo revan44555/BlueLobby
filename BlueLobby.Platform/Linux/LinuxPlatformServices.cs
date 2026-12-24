@@ -230,7 +230,11 @@ namespace BlueLobby.Platform.Linux
                 interfaceText.StartsWith("zt", StringComparison.Ordinal))
                 return b[0] == 10;
             if(interfaceText.Contains("hamachi",StringComparison.Ordinal)) return b[0]==25;
-            if(interfaceText.Contains("wireguard",StringComparison.Ordinal)||interfaceText.Contains("netbird",StringComparison.Ordinal)||interfaceText.Contains(" wg",StringComparison.Ordinal)) return privateRange||tailscale;
+            if (interfaceText.Contains("wireguard", StringComparison.Ordinal) ||
+                interfaceText.Contains("netbird", StringComparison.Ordinal) ||
+                interfaceText.StartsWith("wg", StringComparison.Ordinal) ||
+                interfaceText.StartsWith("wt", StringComparison.Ordinal))
+                return privateRange || tailscale;
             return false;
         }
 
