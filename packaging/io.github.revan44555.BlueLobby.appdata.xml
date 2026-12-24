@@ -8,7 +8,7 @@
   <description>
     <p>BlueLobby is a desktop utility for preparing game installations for local network and VPN sessions. It provides controlled file backups, patching, integrity checks, and restoration tools.</p>
   </description>
-  <launchable type="desktop-id">BlueLobby.desktop</launchable>
+  <launchable type="desktop-id">io.github.revan44555.BlueLobby.desktop</launchable>
   <provides>
     <binary>BlueLobby</binary>
   </provides>
