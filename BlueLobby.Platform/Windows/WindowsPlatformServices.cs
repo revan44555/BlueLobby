@@ -109,24 +109,39 @@ namespace BlueLobby.Platform.Windows
         {
             string name = Path.GetFileNameWithoutExtension(exePath);
             string expected = Path.GetFullPath(exePath);
+            bool matchingProcessCouldNotBeInspected = false;
+
             foreach (Process process in Process.GetProcessesByName(name))
             {
                 try
                 {
                     string? actual = process.MainModule?.FileName;
-                    if (!string.IsNullOrWhiteSpace(actual) && string.Equals(Path.GetFullPath(actual), expected, StringComparison.OrdinalIgnoreCase))
+                    if (string.IsNullOrWhiteSpace(actual))
+                    {
+                        // A matching process with an inaccessible image path must be treated
+                        // as running; otherwise a permission boundary could permit live patching.
+                        matchingProcessCouldNotBeInspected = true;
+                        continue;
+                    }
+
+                    if (string.Equals(Path.GetFullPath(actual), expected, StringComparison.OrdinalIgnoreCase))
                         return Task.FromResult(true);
                 }
-                catch
+                catch (System.ComponentModel.Win32Exception)
                 {
-                    // Erişim kısıtlı process ise isim eşleşmesini otomatik olarak yeterli kabul etmiyoruz.
+                    matchingProcessCouldNotBeInspected = true;
+                }
+                catch (InvalidOperationException)
+                {
+                    // The process may have exited between enumeration and inspection.
                 }
                 finally
                 {
                     process.Dispose();
                 }
             }
-            return Task.FromResult(false);
+
+            return Task.FromResult(matchingProcessCouldNotBeInspected);
         }
 
         public IPlatformPaths Paths => _paths;
@@ -134,7 +149,7 @@ namespace BlueLobby.Platform.Windows
         public async Task<bool> EnsureFirewallRuleAsync(string exePath, string ruleName)
         {
             if (string.IsNullOrWhiteSpace(ruleName)) return false;
-            ProcessResult add = await RunNetshAsync($"advfirewall firewall add rule name=\"{ruleName}\" dir=in action=allow program=\"{exePath}\" enable=yes");
+            ProcessResult add = await RunNetshAsync("advfirewall", "firewall", "add", "rule", $"name=\"{ruleName}\"", "dir=in", "action=allow", $"program=\"{exePath}\"", "enable=yes");
             return add.ExitCode == 0;
         }
 
@@ -142,16 +157,16 @@ namespace BlueLobby.Platform.Windows
         {
             if (string.IsNullOrWhiteSpace(ruleName)) return true;
 
-            ProcessResult show = await RunNetshAsync($"advfirewall firewall show rule name=\"{ruleName}\"");
+            ProcessResult show = await RunNetshAsync("advfirewall", "firewall", "show", "rule", $"name=\"{ruleName}\"");
             if (show.ExitCode != 0) return true;
 
-            ProcessResult delete = await RunNetshAsync($"advfirewall firewall delete rule name=\"{ruleName}\"");
+            ProcessResult delete = await RunNetshAsync("advfirewall", "firewall", "delete", "rule", $"name=\"{ruleName}\"");
             return delete.ExitCode == 0;
         }
 
-        private static async Task<ProcessResult> RunNetshAsync(string arguments)
+        private static async Task<ProcessResult> RunNetshAsync(params string[] arguments)
         {
-            var psi = new ProcessStartInfo("netsh", arguments)
+            var psi = new ProcessStartInfo("netsh")
             {
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -159,10 +174,27 @@ namespace BlueLobby.Platform.Windows
                 RedirectStandardError = true
             };
 
+            foreach (string argument in arguments)
+                psi.ArgumentList.Add(argument);
+
             using var process = Process.Start(psi) ?? throw new InvalidOperationException("netsh başlatılamadı.");
-            string stdout = await process.StandardOutput.ReadToEndAsync();
-            string stderr = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                await process.WaitForExitAsync();
+                throw new TimeoutException("Windows Firewall işlemi 20 saniye içinde tamamlanmadı; netsh işlemi durduruldu.");
+            }
+
+            string stdout = await stdoutTask;
+            string stderr = await stderrTask;
             return new ProcessResult(process.ExitCode, stdout + stderr);
         }
 
@@ -231,7 +263,9 @@ namespace BlueLobby.Platform.Windows
             string text = $"{nic.Name} {nic.Description}".ToLowerInvariant();
             foreach (string keyword in VpnInterfaceKeywords)
                 if (text.Contains(keyword, StringComparison.Ordinal)) return true;
-            return nic.Name.StartsWith("wg", StringComparison.OrdinalIgnoreCase) || nic.Name.StartsWith("wt", StringComparison.OrdinalIgnoreCase);
+            return nic.Name.StartsWith("wg", StringComparison.OrdinalIgnoreCase) ||
+                   nic.Name.StartsWith("wt", StringComparison.OrdinalIgnoreCase) ||
+                   nic.Name.StartsWith("zt", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsSupportedVpnIpv4(string ipv4, string interfaceText)
@@ -242,9 +276,15 @@ namespace BlueLobby.Platform.Windows
             bool privateRange=b[0]==10 || (b[0]==172 && b[1]>=16 && b[1]<=31) || (b[0]==192 && b[1]==168);
             if(interfaceText.Contains("radmin",StringComparison.Ordinal)) return b[0]==26;
             if(interfaceText.Contains("tailscale",StringComparison.Ordinal)) return tailscale;
-            if(interfaceText.Contains("zerotier",StringComparison.Ordinal)) return b[0]==10;
+            if (interfaceText.Contains("zerotier", StringComparison.Ordinal) ||
+                interfaceText.StartsWith("zt", StringComparison.Ordinal))
+                return b[0] == 10;
             if(interfaceText.Contains("hamachi",StringComparison.Ordinal)) return b[0]==25;
-            if(interfaceText.Contains("wireguard",StringComparison.Ordinal)||interfaceText.Contains("netbird",StringComparison.Ordinal)||interfaceText.Contains(" wg",StringComparison.Ordinal)||interfaceText.Contains(" wt",StringComparison.Ordinal)) return privateRange||tailscale;
+            if (interfaceText.Contains("wireguard", StringComparison.Ordinal) ||
+                interfaceText.Contains("netbird", StringComparison.Ordinal) ||
+                interfaceText.StartsWith("wg", StringComparison.Ordinal) ||
+                interfaceText.StartsWith("wt", StringComparison.Ordinal))
+                return privateRange || tailscale;
             return false;
         }
 
