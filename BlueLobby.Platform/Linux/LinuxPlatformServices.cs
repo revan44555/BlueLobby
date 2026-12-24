@@ -63,8 +63,9 @@ namespace BlueLobby.Platform.Linux
         public bool SupportsFirewall => false;
         public string VpnDownloadUrl => "https://tailscale.com/download/linux";
 
-        // Linux'ta sudo gerektiren işlem yok (firewall kapalı).
-        public bool IsElevated => true;
+        // Report the real effective user context instead of claiming every Linux process is elevated.
+        // Firewall management remains disabled on Linux and does not require root.
+        public bool IsElevated => string.Equals(Environment.UserName, "root", StringComparison.Ordinal);
 
         public Task<bool> IsGameRunningAsync(string exePath)
         {
@@ -82,8 +83,16 @@ namespace BlueLobby.Platform.Linux
                     try
                     {
                         string comm = File.ReadAllText(Path.Combine(procDir, "comm")).Trim();
-                        if (!string.Equals(comm, Path.GetFileNameWithoutExtension(target), StringComparison.OrdinalIgnoreCase) &&
-                            !string.Equals(comm, target, StringComparison.OrdinalIgnoreCase)) continue;
+                        string expectedName = Path.GetFileNameWithoutExtension(target);
+                        // Linux TASK_COMM_LEN is 16 bytes including the terminator; long executable
+                        // names are truncated in /proc/<pid>/comm. Match that truncated prefix,
+                        // then confirm the resolved executable path below.
+                        int commPrefixLength = Math.Min(15, expectedName.Length);
+                        bool nameMatches = string.Equals(comm, expectedName, StringComparison.OrdinalIgnoreCase) ||
+                                           string.Equals(comm, target, StringComparison.OrdinalIgnoreCase) ||
+                                           (comm.Length == commPrefixLength &&
+                                            expectedName.StartsWith(comm, StringComparison.OrdinalIgnoreCase));
+                        if (!nameMatches) continue;
 
                         string exeLink = Path.Combine(procDir, "exe");
                         FileInfo info = new(exeLink);
@@ -217,7 +226,9 @@ namespace BlueLobby.Platform.Linux
             bool tailscale=b[0]==100 && b[1]>=64 && b[1]<=127;
             bool privateRange=b[0]==10 || (b[0]==172 && b[1]>=16 && b[1]<=31) || (b[0]==192 && b[1]==168);
             if(interfaceText.Contains("tailscale",StringComparison.Ordinal)) return tailscale;
-            if(interfaceText.Contains("zerotier",StringComparison.Ordinal)) return b[0]==10;
+            if (interfaceText.Contains("zerotier", StringComparison.Ordinal) ||
+                interfaceText.StartsWith("zt", StringComparison.Ordinal))
+                return b[0] == 10;
             if(interfaceText.Contains("hamachi",StringComparison.Ordinal)) return b[0]==25;
             if(interfaceText.Contains("wireguard",StringComparison.Ordinal)||interfaceText.Contains("netbird",StringComparison.Ordinal)||interfaceText.Contains(" wg",StringComparison.Ordinal)) return privateRange||tailscale;
             return false;
