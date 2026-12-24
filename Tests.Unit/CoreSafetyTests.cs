@@ -29,6 +29,45 @@ public sealed class CoreSafetyTests
     }
 
     [Fact]
+    public void ManifestStore_RejectsBackupPathAliasingRestoreTarget()
+    {
+        string baseDir = Path.Combine(Path.GetTempPath(), "BlueLobbyUnit-" + Guid.NewGuid().ToString("N"));
+        string gameDir = Path.Combine(baseDir, "game");
+        Directory.CreateDirectory(gameDir);
+        try
+        {
+            var store = new PatchManifestStore(
+                Path.Combine(baseDir, "settings", "settings.json"),
+                Path.Combine(baseDir, "manifests"),
+                Path.Combine(baseDir, "app.log"));
+            string target = Path.Combine(gameDir, "steam_api64.dll");
+            var manifest = new PatchManifest
+            {
+                SchemaVersion = 2,
+                TransactionId = Guid.NewGuid().ToString("N"),
+                GameDir = gameDir,
+                Entries =
+                {
+                    new PatchEntry
+                    {
+                        DllPath = target,
+                        BackupPath = target,
+                        OriginalSha256 = new string('a', 64),
+                        BackupSha256 = new string('a', 64),
+                        PatchedSha256 = new string('b', 64),
+                    }
+                }
+            };
+
+            Assert.Throws<InvalidDataException>(() => store.SaveManifest(manifest));
+        }
+        finally
+        {
+            try { Directory.Delete(baseDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void WriteBytesDurably_PreservesExistingLinuxFileMode()
     {
         if (!OperatingSystem.IsLinux()) return;
