@@ -63,6 +63,10 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y appstream librsvg2-bin
       - name: Publish
         run: >
           dotnet publish BlueLobby/BlueLobby.csproj
@@ -138,12 +142,19 @@ jobs:
           rm -rf AppDir appimagetool.AppImage BlueLobby.AppImage
           mkdir -p AppDir/usr/bin
           mkdir -p AppDir/usr/share/icons/hicolor/scalable/apps
+          mkdir -p AppDir/usr/share/icons/hicolor/256x256/apps
+          mkdir -p AppDir/usr/share/metainfo
           cp publish/linux-x64/BlueLobby AppDir/usr/bin/BlueLobby
           cp packaging/BlueLobby.desktop AppDir/BlueLobby.desktop
           cp packaging/bluelobby.svg AppDir/bluelobby.svg
           cp packaging/bluelobby.svg AppDir/usr/share/icons/hicolor/scalable/apps/bluelobby.svg
+          rsvg-convert --width 256 --height 256 packaging/bluelobby.svg --output AppDir/bluelobby.png
+          cp AppDir/bluelobby.png AppDir/usr/share/icons/hicolor/256x256/apps/bluelobby.png
+          cp packaging/BlueLobby.appdata.xml AppDir/usr/share/metainfo/BlueLobby.appdata.xml
+          appstreamcli validate --no-net AppDir/usr/share/metainfo/BlueLobby.appdata.xml
           cp packaging/AppRun AppDir/AppRun
-          chmod +x AppDir/usr/bin/BlueLobby AppDir/AppRun
+          chmod a+x AppDir/usr/bin/BlueLobby AppDir/AppRun
+          chmod -R a+rX AppDir
           curl -L --fail --retry 3 -o appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool.AppImage
           ./appimagetool.AppImage --appimage-extract-and-run AppDir BlueLobby.AppImage
