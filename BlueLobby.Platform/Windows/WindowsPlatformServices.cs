@@ -136,6 +136,11 @@ namespace BlueLobby.Platform.Windows
                 {
                     // The process may have exited between enumeration and inspection.
                 }
+                catch
+                {
+                    // Any other inspection failure is conservative: do not patch a potentially live game.
+                    matchingProcessCouldNotBeInspected = true;
+                }
                 finally
                 {
                     process.Dispose();
