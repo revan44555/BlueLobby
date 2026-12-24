@@ -159,15 +159,17 @@ jobs:
           mkdir -p AppDir/usr/bin
           mkdir -p AppDir/usr/share/icons/hicolor/scalable/apps
           mkdir -p AppDir/usr/share/icons/hicolor/256x256/apps
+          mkdir -p AppDir/usr/share/applications
           mkdir -p AppDir/usr/share/metainfo
           cp publish/linux-x64/BlueLobby AppDir/usr/bin/BlueLobby
           cp packaging/BlueLobby.desktop AppDir/BlueLobby.desktop
+          cp packaging/BlueLobby.desktop AppDir/usr/share/applications/BlueLobby.desktop
           cp packaging/bluelobby.svg AppDir/bluelobby.svg
           cp packaging/bluelobby.svg AppDir/usr/share/icons/hicolor/scalable/apps/bluelobby.svg
           rsvg-convert --width 256 --height 256 packaging/bluelobby.svg --output AppDir/bluelobby.png
           cp AppDir/bluelobby.png AppDir/usr/share/icons/hicolor/256x256/apps/bluelobby.png
-          cp packaging/BlueLobby.appdata.xml AppDir/usr/share/metainfo/BlueLobby.appdata.xml
-          appstreamcli validate --no-net AppDir/usr/share/metainfo/BlueLobby.appdata.xml
+          cp packaging/io.github.revan44555.BlueLobby.metainfo.xml AppDir/usr/share/metainfo/io.github.revan44555.BlueLobby.metainfo.xml
+          appstreamcli validate --no-net AppDir/usr/share/metainfo/io.github.revan44555.BlueLobby.metainfo.xml
           cp packaging/AppRun AppDir/AppRun
           chmod a+x AppDir/usr/bin/BlueLobby AppDir/AppRun
           chmod -R a+rX AppDir
