@@ -78,9 +78,17 @@ namespace BlueLobby.Core
                     throw new InvalidDataException("Manifest beklenenden büyük; güvenlik nedeniyle okunmadı.");
 
                 string rawManifest = File.ReadAllText(path);
+                using JsonDocument document = JsonDocument.Parse(rawManifest);
+                bool hasPersistedTransactionId =
+                    document.RootElement.ValueKind == JsonValueKind.Object &&
+                    document.RootElement.TryGetProperty(nameof(PatchManifest.TransactionId), out JsonElement transactionIdElement) &&
+                    transactionIdElement.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(transactionIdElement.GetString());
+
                 PatchManifest? manifest = JsonSerializer.Deserialize<PatchManifest>(rawManifest, JsonOptions);
                 if (manifest == null)
                     throw new InvalidDataException("Manifest boş veya çözümlenemedi.");
+                if (!hasPersistedTransactionId) manifest.TransactionId = string.Empty;
 
                 int sourceSchemaVersion = manifest.SchemaVersion;
                 UpgradeLegacyManifest(manifest, rawManifest);
